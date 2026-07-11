@@ -1577,17 +1577,34 @@ function(dpf__add_dgl_system_libs)
    endif()
 
    if(MSVC)
+     # Fetch the Khronos GL headers at configure time (khronos/ is .gitignore'd).
+     # Use the GitHub raw registry mirror, NOT www.khronos.org: the latter returns
+     # an error page (not the header) to some CI/runner IP ranges, and
+     # file(DOWNLOAD) without a status check silently writes that garbage — the file
+     # then exists but has no GL 1.2+ content, so NanoVG/glext fail to compile. Fail
+     # loudly if a download errors.
      file(MAKE_DIRECTORY "${DPF_ROOT_DIR}/khronos/GL")
-     foreach(_gl_header "glext.h")
-       if(NOT EXISTS "${DPF_ROOT_DIR}/khronos/GL/${_gl_header}")
-         file(DOWNLOAD "https://www.khronos.org/registry/OpenGL/api/GL/${_gl_header}" "${DPF_ROOT_DIR}/khronos/GL/${_gl_header}" SHOW_PROGRESS)
+     file(MAKE_DIRECTORY "${DPF_ROOT_DIR}/khronos/KHR")
+     if(NOT EXISTS "${DPF_ROOT_DIR}/khronos/GL/glext.h")
+       file(DOWNLOAD
+         "https://raw.githubusercontent.com/KhronosGroup/OpenGL-Registry/main/api/GL/glext.h"
+         "${DPF_ROOT_DIR}/khronos/GL/glext.h"
+         TLS_VERIFY ON STATUS _dpf_dl_glext SHOW_PROGRESS)
+       list(GET _dpf_dl_glext 0 _dpf_dl_glext_rc)
+       if(NOT _dpf_dl_glext_rc EQUAL 0)
+         message(FATAL_ERROR "DPF: failed to download GL/glext.h: ${_dpf_dl_glext}")
        endif()
-     endforeach()
-     foreach(_khr_header "khrplatform.h")
-       if(NOT EXISTS "${DPF_ROOT_DIR}/khronos/KHR/${_khr_header}")
-         file(DOWNLOAD "https://www.khronos.org/registry/EGL/api/KHR/${_khr_header}" "${DPF_ROOT_DIR}/khronos/KHR/${_khr_header}" SHOW_PROGRESS)
+     endif()
+     if(NOT EXISTS "${DPF_ROOT_DIR}/khronos/KHR/khrplatform.h")
+       file(DOWNLOAD
+         "https://raw.githubusercontent.com/KhronosGroup/EGL-Registry/main/api/KHR/khrplatform.h"
+         "${DPF_ROOT_DIR}/khronos/KHR/khrplatform.h"
+         TLS_VERIFY ON STATUS _dpf_dl_khr SHOW_PROGRESS)
+       list(GET _dpf_dl_khr 0 _dpf_dl_khr_rc)
+       if(NOT _dpf_dl_khr_rc EQUAL 0)
+         message(FATAL_ERROR "DPF: failed to download KHR/khrplatform.h: ${_dpf_dl_khr}")
        endif()
-     endforeach()
+     endif()
      target_include_directories(dgl-system-libs-definitions INTERFACE "${DPF_ROOT_DIR}/khronos")
    endif()
 

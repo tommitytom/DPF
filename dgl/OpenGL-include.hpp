@@ -72,6 +72,34 @@
 #  include <GL/gl.h>
 #  include <GL/glext.h>
 # endif
+// Some Windows MSVC toolchains (notably the GitHub-runner MSVC under -std:c++20)
+// reach the glext.h include with the Khronos version guards (GL_VERSION_1_2..)
+// already defined but WITHOUT their typedefs/enums, so glext's #ifndef blocks are
+// skipped and GL 1.2+ symbols (PFNGL*, GL_CLAMP_TO_EDGE, GLchar, ...) go missing —
+// breaking DGL's NanoVG + the LVGL widget. Detect via the absent GL_VERTEX_SHADER
+// (GL 2.0), then reset the guards and re-include so glext emits its full contents.
+// No-op on toolchains that already emitted them (GL_VERTEX_SHADER present).
+# if defined(DISTRHO_OS_WINDOWS) && !defined(__GLEW_H__) && !defined(GL_VERTEX_SHADER)
+#  undef __gl_glext_h_
+#  undef GL_VERSION_1_2
+#  undef GL_VERSION_1_3
+#  undef GL_VERSION_1_4
+#  undef GL_VERSION_1_5
+#  undef GL_VERSION_2_0
+#  undef GL_VERSION_2_1
+#  undef GL_VERSION_3_0
+#  undef GL_VERSION_3_1
+#  undef GL_VERSION_3_2
+#  undef GL_VERSION_3_3
+#  undef GL_VERSION_4_0
+#  undef GL_VERSION_4_1
+#  undef GL_VERSION_4_2
+#  undef GL_VERSION_4_3
+#  undef GL_VERSION_4_4
+#  undef GL_VERSION_4_5
+#  undef GL_VERSION_4_6
+#  include <GL/glext.h>
+# endif
 #endif
 
 // --------------------------------------------------------------------------------------------------------------------
