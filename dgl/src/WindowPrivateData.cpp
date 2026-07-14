@@ -296,6 +296,9 @@ void Window::PrivateData::initPre(const uint width, const uint height, const boo
 
     // PUGL_SAMPLES ??
     puglSetEventFunc(view, puglEventCallback);
+   #ifdef DGL_USE_FILE_DROP
+    puglSetDropFunc(view, puglFileDropCallback);
+   #endif
 
     // setting size triggers system-level calls, do it last
     puglSetSizeAndDefault(view, width, height);
@@ -937,6 +940,15 @@ void Window::PrivateData::onClipboardData(const uint32_t typeId)
 
 #if defined(DEBUG) && defined(DGL_DEBUG_EVENTS)
 static int printEvent(const PuglEvent* event, const char* prefix, const bool verbose);
+#endif
+
+#ifdef DGL_USE_FILE_DROP
+void Window::PrivateData::puglFileDropCallback(PuglView* const view, const char* const paths, const double x, const double y)
+{
+    Window::PrivateData* const pData = (Window::PrivateData*)puglGetHandle(view);
+    if (paths != nullptr && paths[0] != '\0')
+        pData->self->onFileDropped(paths, x, y);
+}
 #endif
 
 PuglStatus Window::PrivateData::puglEventCallback(PuglView* const view, const PuglEvent* const event)

@@ -289,6 +289,10 @@ protected:
     void onFileSelected(const char* filename) override;
    #endif
 
+   #if DISTRHO_UI_FILE_DROP
+    void onFileDropped(const char* paths, double x, double y) override;
+   #endif
+
     DISTRHO_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PluginWindow)
 };
 
@@ -502,6 +506,20 @@ inline void PluginWindow::onFileSelected(const char* const filename)
 
     puglBackendEnter(pData->view);
     ui->uiFileBrowserSelected(filename);
+    puglBackendLeave(pData->view);
+}
+#endif
+
+#if DISTRHO_UI_FILE_DROP
+inline void PluginWindow::onFileDropped(const char* const paths, const double x, const double y)
+{
+    DISTRHO_SAFE_ASSERT_RETURN(ui != nullptr,);
+
+    if (initializing)
+        return;
+
+    puglBackendEnter(pData->view);
+    ui->uiFileDropped(paths, x, y);
     puglBackendLeave(pData->view);
 }
 #endif

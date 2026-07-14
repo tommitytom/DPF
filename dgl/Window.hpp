@@ -578,6 +578,15 @@ protected:
    #endif
   #endif
 
+  #ifdef DGL_USE_FILE_DROP
+   /**
+      A function called when one or more files are dropped onto the window (drag-and-drop).
+      `paths` is a newline-joined list of absolute local filesystem paths; `x`/`y` are the drop
+      position in view-local coordinates. The default implementation does nothing.
+    */
+    virtual void onFileDropped(const char* paths, double x, double y);
+  #endif
+
 private:
     PrivateData* const pData;
     friend class Application;

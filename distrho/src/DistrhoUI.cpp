@@ -621,6 +621,12 @@ void UI::uiFileBrowserSelected(const char*)
 }
 #endif
 
+#if DISTRHO_UI_FILE_DROP
+void UI::uiFileDropped(const char*, double, double)
+{
+}
+#endif
+
 /* ------------------------------------------------------------------------------------------------------------
  * UI Resize Handling, internal */
 

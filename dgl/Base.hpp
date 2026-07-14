@@ -49,6 +49,13 @@
 # error DGL_FILE_BROWSER_DISABLED has been replaced by DGL_USE_FILE_BROWSER (opt-in vs opt-out)
 #endif
 
+// DPF extension: file drag-and-drop (Window::onFileDropped). Coupled to the file-browser opt-in so the
+// same CMake USE_FILE_BROWSER that wires the OS file dialog also enables OS file drops, without threading
+// a second option through every dpf__add_dgl_* helper. The matching DPF-side gate is DISTRHO_UI_FILE_DROP.
+#if defined(DGL_USE_FILE_BROWSER) && !defined(DGL_USE_FILE_DROP)
+# define DGL_USE_FILE_DROP
+#endif
+
 #ifndef DGL_ALLOW_DEPRECATED_METHODS
 # define DGL_ALLOW_DEPRECATED_METHODS 1
 #endif

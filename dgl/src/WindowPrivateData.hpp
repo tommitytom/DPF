@@ -211,6 +211,11 @@ struct Window::PrivateData : IdleCallback {
     // Pugl event handling entry point
     static PuglStatus puglEventCallback(PuglView* view, const PuglEvent* event);
 
+   #ifdef DGL_USE_FILE_DROP
+    // Pugl file-drop callback (out of band from the event stream)
+    static void puglFileDropCallback(PuglView* view, const char* paths, double x, double y);
+   #endif
+
     DISTRHO_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PrivateData)
 };
 

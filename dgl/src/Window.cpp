@@ -655,6 +655,12 @@ void Window::onFileSelected(const char*)
 }
 #endif
 
+#ifdef DGL_USE_FILE_DROP
+void Window::onFileDropped(const char*, double, double)
+{
+}
+#endif
+
 // -----------------------------------------------------------------------
 
 END_NAMESPACE_DGL

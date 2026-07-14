@@ -334,6 +334,17 @@ protected:
     virtual void uiFileBrowserSelected(const char* filename);
    #endif
 
+   #if DISTRHO_UI_FILE_DROP
+   /**
+      Window file dropped function, called when one or more files are dropped onto the UI (drag-and-drop).
+      This function is for plugin UIs to be able to override Window::onFileDropped(const char*, double, double).
+
+      `paths` is a newline-joined list of absolute local filesystem paths; `x`/`y` are the drop position in
+      view-local coordinates. The default implementation does nothing.
+    */
+    virtual void uiFileDropped(const char* paths, double x, double y);
+   #endif
+
    /* -----------------------------------------------------------------------------------------------------------------
     * UI Resize Handling, internal */
 
