@@ -654,8 +654,9 @@ FileBrowserHandle fileBrowserCreate(const bool isEmbed,
         DISTRHO_SAFE_ASSERT_RETURN(nsOpenPanel != nullptr, nullptr);
 
         [nsOpenPanel setAllowsMultipleSelection:NO];
-        [nsOpenPanel setCanChooseDirectories:NO];
-        [nsOpenPanel setCanChooseFiles:YES];
+        // options.directory picks a folder (RetroPlug's render "Output Dir"); otherwise a file, as before.
+        [nsOpenPanel setCanChooseDirectories:options.directory ? YES : NO];
+        [nsOpenPanel setCanChooseFiles:options.directory ? NO : YES];
     }
 
     NSString* const startDirString = [[NSString alloc]
@@ -805,6 +806,22 @@ FileBrowserHandle fileBrowserCreate(const bool isEmbed,
                                                          &current_folder_val,
                                                          static_cast<int>(startDir.length() + 1));
                     dbus_message_iter_close_container(&variant, &variantArray);
+                    dbus_message_iter_close_container(&dict, &variant);
+                    dbus_message_iter_close_container(&array, &dict);
+                }
+
+                // pick a directory instead of a file (RetroPlug's render "Output Dir"): the portal's
+                // "directory" boolean option on OpenFile. Only added when requested.
+                if (options.directory)
+                {
+                    DBusMessageIter dict, variant;
+                    const char* const directory_key = "directory";
+                    const dbus_bool_t directory_val = TRUE;
+
+                    dbus_message_iter_open_container(&array, DBUS_TYPE_DICT_ENTRY, nullptr, &dict);
+                    dbus_message_iter_append_basic(&dict, DBUS_TYPE_STRING, &directory_key);
+                    dbus_message_iter_open_container(&dict, DBUS_TYPE_VARIANT, "b", &variant);
+                    dbus_message_iter_append_basic(&variant, DBUS_TYPE_BOOLEAN, &directory_val);
                     dbus_message_iter_close_container(&dict, &variant);
                     dbus_message_iter_close_container(&array, &dict);
                 }

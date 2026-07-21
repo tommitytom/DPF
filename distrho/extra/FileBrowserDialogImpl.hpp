@@ -44,6 +44,11 @@ struct FileBrowserOptions {
     /** Start directory, uses current working directory if null */
     const char* startDir;
 
+    /** Pick a directory instead of a file. When true, defaultName / fileFilterPatterns are ignored and the
+        selected path is a folder. Supported on Linux (xdg-desktop-portal) and macOS (NSOpenPanel); ignored
+        by the Windows commdlg and X11 (libsofd) backends, which stay file pickers. */
+    bool directory;
+
     /** File browser dialog window title, uses "FileBrowser" if null */
     const char* title;
 
@@ -94,6 +99,7 @@ struct FileBrowserOptions {
       : saving(false),
         defaultName(nullptr),
         startDir(nullptr),
+        directory(false),
         title(nullptr),
         className(nullptr),
         fileFilterName(nullptr),
