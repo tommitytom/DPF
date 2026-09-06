@@ -751,7 +751,13 @@ public:
         : fPlugin(this,
                   writeMidiCallback,
                   requestParameterValueChangeCallback,
-                  updateStateValueCallback),
+                  updateStateValueCallback,
+                 #if DISTRHO_PLUGIN_WANT_DYNAMIC_PARAMETERS
+                  parameterInfoChangedCallback
+                 #else
+                  nullptr
+                 #endif
+                  ),
           fHost(host),
           fOutputEvents(nullptr),
           fResetParameterIndex(UINT32_MAX),
@@ -761,6 +767,9 @@ public:
          #if DISTRHO_PLUGIN_WANT_LATENCY
           fLatencyChanged(false),
           fLastKnownLatency(0),
+         #endif
+         #if DISTRHO_PLUGIN_WANT_DYNAMIC_PARAMETERS
+          fParameterInfoUpdateRequested(false),
          #endif
          #if DISTRHO_PLUGIN_WANT_MIDI_INPUT
           fMidiEventCount(0),
@@ -1132,6 +1141,10 @@ public:
        #if DISTRHO_PLUGIN_WANT_LATENCY
         reportLatencyChangeIfNeeded();
        #endif
+       #if DISTRHO_PLUGIN_WANT_DYNAMIC_PARAMETERS
+        if (fParameterInfoUpdateRequested)
+            applyParameterInfoUpdate();
+       #endif
     }
 
     // ----------------------------------------------------------------------------------------------------------------
@@ -1450,6 +1463,44 @@ public:
             fLatencyChanged = false;
             fHostExtensions.latency->changed(fHost);
         }
+    }
+   #endif
+
+    // ----------------------------------------------------------------------------------------------------------------
+    // dynamic parameter info
+
+   #if DISTRHO_PLUGIN_WANT_DYNAMIC_PARAMETERS
+    // The plugin re-labelled its parameters. clap_host_params::rescan is [main-thread], so run it
+    // inline when the host tells us we are already there, and defer through request_callback
+    // otherwise - the same shape as checkForLatencyChanges above.
+    bool requestParameterInfoUpdate()
+    {
+        if (fHostExtensions.params == nullptr)
+            return false;
+
+        if (fHostExtensions.threadCheck != nullptr && fHostExtensions.threadCheck->is_main_thread(fHost))
+        {
+            applyParameterInfoUpdate();
+        }
+        else
+        {
+            fParameterInfoUpdateRequested = true;
+            fHost->request_callback(fHost);
+        }
+
+        return true;
+    }
+
+    // called from main thread
+    void applyParameterInfoUpdate()
+    {
+        fParameterInfoUpdateRequested = false;
+
+        // RESCAN_INFO covers the name and is_hidden changes reinitParameters() allows, and takes
+        // effect immediately - no deactivation, unlike RESCAN_ALL. TEXT re-renders the value display,
+        // which a changed unit can move.
+        if (fPlugin.reinitParameters() & PluginExporter::kParameterInfoChanged)
+            fHostExtensions.params->rescan(fHost, CLAP_PARAM_RESCAN_INFO|CLAP_PARAM_RESCAN_TEXT);
     }
    #endif
 
@@ -1846,6 +1897,9 @@ private:
     bool fLatencyChanged;
     uint32_t fLastKnownLatency;
    #endif
+   #if DISTRHO_PLUGIN_WANT_DYNAMIC_PARAMETERS
+    std::atomic<bool> fParameterInfoUpdateRequested;
+   #endif
   #if DISTRHO_PLUGIN_WANT_MIDI_INPUT
     uint32_t fMidiEventCount;
     MidiEvent fMidiEvents[kMaxMidiEvents];
@@ -1862,6 +1916,10 @@ private:
         const clap_host_params_t* params;
        #if DISTRHO_PLUGIN_WANT_LATENCY
         const clap_host_latency_t* latency;
+       #endif
+        // the thread check is what lets a plugin-side request run inline instead of always deferring;
+        // both the latency report and the parameter info rescan are [main-thread]
+       #if DISTRHO_PLUGIN_WANT_LATENCY || DISTRHO_PLUGIN_WANT_DYNAMIC_PARAMETERS
         const clap_host_thread_check_t* threadCheck;
        #endif
 
@@ -1870,6 +1928,8 @@ private:
               params(nullptr)
            #if DISTRHO_PLUGIN_WANT_LATENCY
             , latency(nullptr)
+           #endif
+           #if DISTRHO_PLUGIN_WANT_LATENCY || DISTRHO_PLUGIN_WANT_DYNAMIC_PARAMETERS
             , threadCheck(nullptr)
            #endif
         {}
@@ -1879,8 +1939,10 @@ private:
             params = static_cast<const clap_host_params_t*>(host->get_extension(host, CLAP_EXT_PARAMS));
            #if DISTRHO_PLUGIN_WANT_LATENCY
             DISTRHO_SAFE_ASSERT_RETURN(host->request_restart != nullptr, false);
-            DISTRHO_SAFE_ASSERT_RETURN(host->request_callback != nullptr, false);
             latency = static_cast<const clap_host_latency_t*>(host->get_extension(host, CLAP_EXT_LATENCY));
+           #endif
+           #if DISTRHO_PLUGIN_WANT_LATENCY || DISTRHO_PLUGIN_WANT_DYNAMIC_PARAMETERS
+            DISTRHO_SAFE_ASSERT_RETURN(host->request_callback != nullptr, false);
             threadCheck = static_cast<const clap_host_thread_check_t*>(host->get_extension(host, CLAP_EXT_THREAD_CHECK));
            #endif
             return true;
@@ -2096,6 +2158,13 @@ private:
     static bool updateStateValueCallback(void* const ptr, const char* const key, const char* const value)
     {
         return static_cast<PluginCLAP*>(ptr)->updateState(key, value);
+    }
+   #endif
+
+   #if DISTRHO_PLUGIN_WANT_DYNAMIC_PARAMETERS
+    static bool parameterInfoChangedCallback(void* const ptr)
+    {
+        return static_cast<PluginCLAP*>(ptr)->requestParameterInfoUpdate();
     }
    #endif
 };
