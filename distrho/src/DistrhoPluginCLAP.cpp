@@ -1171,7 +1171,7 @@ public:
             if (hints & (kParameterIsBoolean|kParameterIsInteger))
                 info->flags |= CLAP_PARAM_IS_STEPPED;
 
-            if (hints & kParameterIsHidden)
+            if (fPlugin.isParameterHidden(index))
                 info->flags |= CLAP_PARAM_IS_HIDDEN;
 
             d_strncpy(info->name, fPlugin.getParameterName(index), CLAP_NAME_SIZE);

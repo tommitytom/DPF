@@ -25,6 +25,10 @@
 
 #include <set>
 
+#if DISTRHO_PLUGIN_WANT_DYNAMIC_PARAMETERS
+# include <atomic>
+#endif
+
 START_NAMESPACE_DISTRHO
 
 // -----------------------------------------------------------------------
@@ -48,6 +52,7 @@ extern bool        d_nextCanRequestParameterValueChanges;
 typedef bool (*writeMidiFunc) (void* ptr, const MidiEvent& midiEvent);
 typedef bool (*requestParameterValueChangeFunc) (void* ptr, uint32_t index, float value);
 typedef bool (*updateStateValueFunc) (void* ptr, const char* key, const char* value);
+typedef bool (*parameterInfoChangedFunc) (void* ptr);
 
 // -----------------------------------------------------------------------
 // Helpers
@@ -154,6 +159,14 @@ struct Plugin::PrivateData {
     uint32_t   parameterOffset;
     Parameter* parameters;
 
+#if DISTRHO_PLUGIN_WANT_DYNAMIC_PARAMETERS
+    // The live hidden state, kept OUT of Parameter::hints on purpose. `hints` is read from the audio
+    // thread while handling parameter changes, so flipping a bit inside it from the main thread would
+    // be a data race on a word the RT path reads. Seeded from kParameterIsHidden at construction and
+    // updated by reinitParameters(); only the CLAP and VST3 info queries read it.
+    std::atomic<bool>* parameterHidden;
+#endif
+
     uint32_t         portGroupCount;
     PortGroupWithId* portGroups;
 
@@ -180,6 +193,7 @@ struct Plugin::PrivateData {
     writeMidiFunc writeMidiCallbackFunc;
     requestParameterValueChangeFunc requestParameterValueChangeCallbackFunc;
     updateStateValueFunc updateStateValueCallbackFunc;
+    parameterInfoChangedFunc parameterInfoChangedCallbackFunc;
 
     uint32_t bufferSize;
     double   sampleRate;
@@ -196,6 +210,9 @@ struct Plugin::PrivateData {
           parameterCount(0),
           parameterOffset(0),
           parameters(nullptr),
+#if DISTRHO_PLUGIN_WANT_DYNAMIC_PARAMETERS
+          parameterHidden(nullptr),
+#endif
           portGroupCount(0),
           portGroups(nullptr),
 #if DISTRHO_PLUGIN_WANT_PROGRAMS
@@ -213,6 +230,7 @@ struct Plugin::PrivateData {
           writeMidiCallbackFunc(nullptr),
           requestParameterValueChangeCallbackFunc(nullptr),
           updateStateValueCallbackFunc(nullptr),
+          parameterInfoChangedCallbackFunc(nullptr),
           bufferSize(d_nextBufferSize),
           sampleRate(d_nextSampleRate),
           bundlePath(d_nextBundlePath != nullptr ? strdup(d_nextBundlePath) : nullptr)
@@ -256,6 +274,14 @@ struct Plugin::PrivateData {
             delete[] parameters;
             parameters = nullptr;
         }
+
+#if DISTRHO_PLUGIN_WANT_DYNAMIC_PARAMETERS
+        if (parameterHidden != nullptr)
+        {
+            delete[] parameterHidden;
+            parameterHidden = nullptr;
+        }
+#endif
 
         if (portGroups != nullptr)
         {
@@ -306,6 +332,16 @@ struct Plugin::PrivateData {
     }
 #endif
 
+#if DISTRHO_PLUGIN_WANT_DYNAMIC_PARAMETERS
+    bool parameterInfoChangedCallback()
+    {
+        if (parameterInfoChangedCallbackFunc != nullptr)
+            return parameterInfoChangedCallbackFunc(callbacksPtr);
+
+        return false;
+    }
+#endif
+
 #if DISTRHO_PLUGIN_WANT_STATE
     bool updateStateValueCallback(const char* const key, const char* const value)
     {
@@ -327,10 +363,13 @@ struct Plugin::PrivateData {
 class PluginExporter
 {
 public:
+    // NOTE parameterInfoChangedCall is defaulted so the backends that do not implement dynamic
+    // parameter info (everything except CLAP and VST3) need no edit at all.
     PluginExporter(void* const callbacksPtr,
                    const writeMidiFunc writeMidiCall,
                    const requestParameterValueChangeFunc requestParameterValueChangeCall,
-                   const updateStateValueFunc updateStateValueCall)
+                   const updateStateValueFunc updateStateValueCall,
+                   const parameterInfoChangedFunc parameterInfoChangedCall = nullptr)
         : fPlugin(createPlugin()),
           fData((fPlugin != nullptr) ? fPlugin->pData : nullptr),
           fIsActive(false)
@@ -357,9 +396,20 @@ public:
         uint32_t parameterDesignationReset = UINT32_MAX;
        #endif
 
+       #if DISTRHO_PLUGIN_WANT_DYNAMIC_PARAMETERS
+        if (fData->parameterCount != 0)
+            fData->parameterHidden = new std::atomic<bool>[fData->parameterCount];
+       #endif
+
         for (uint32_t i=0, count=fData->parameterCount; i < count; ++i)
         {
             fPlugin->initParameter(i, fData->parameters[i]);
+
+           #if DISTRHO_PLUGIN_WANT_DYNAMIC_PARAMETERS
+            // seed the live hidden state from the declared hint; from here reinitParameters() owns it
+            fData->parameterHidden[i].store((fData->parameters[i].hints & kParameterIsHidden) != 0,
+                                            std::memory_order_relaxed);
+           #endif
 
            #ifdef DPF_RUNTIME_TESTING
             switch (fData->parameters[i].designation)
@@ -522,6 +572,7 @@ public:
         fData->writeMidiCallbackFunc = writeMidiCall;
         fData->requestParameterValueChangeCallbackFunc = requestParameterValueChangeCall;
         fData->updateStateValueCallbackFunc = updateStateValueCall;
+        fData->parameterInfoChangedCallbackFunc = parameterInfoChangedCall;
     }
 
     ~PluginExporter()
@@ -681,6 +732,20 @@ public:
         return fData->parameters[index].hints;
     }
 
+    // Whether the host should hide this parameter. Prefer this over testing kParameterIsHidden in the
+    // hints: with DISTRHO_PLUGIN_WANT_DYNAMIC_PARAMETERS the hint is only the initial declaration and
+    // reinitParameters() can move it afterwards.
+    bool isParameterHidden(const uint32_t index) const noexcept
+    {
+        DISTRHO_SAFE_ASSERT_RETURN(fData != nullptr && index < fData->parameterCount, false);
+
+       #if DISTRHO_PLUGIN_WANT_DYNAMIC_PARAMETERS
+        return fData->parameterHidden[index].load(std::memory_order_relaxed);
+       #else
+        return (fData->parameters[index].hints & kParameterIsHidden) != 0x0;
+       #endif
+    }
+
     ParameterDesignation getParameterDesignation(const uint32_t index) const noexcept
     {
         DISTRHO_SAFE_ASSERT_RETURN(fData != nullptr && index < fData->parameterCount, kParameterDesignationNull);
@@ -806,6 +871,74 @@ public:
 
         fPlugin->setParameterValue(index, value);
     }
+
+#if DISTRHO_PLUGIN_WANT_DYNAMIC_PARAMETERS
+    // Result of reinitParameters(), for the backend to map onto its format's notification.
+    enum ParameterInfoChangeResult {
+        kParameterInfoUnchanged = 0x0,
+        kParameterInfoChanged   = 0x1,
+        kParameterInfoRefused   = 0x2
+    };
+
+    // Re-run initParameter() for every index and apply what a live plugin is allowed to change:
+    // name, shortName, unit, description, and the hidden flag. Everything else is structural and is
+    // refused per-index with a warning, because neither CLAP nor VST3 can update it without a
+    // deactivate or a component reload, the audio thread reads hints/ranges, and DPF's own state
+    // save/restore is keyed by symbol. Main thread only; the strings it writes are read by the
+    // format's info query, which both specs put on the main thread too.
+    uint32_t reinitParameters()
+    {
+        DISTRHO_SAFE_ASSERT_RETURN(fPlugin != nullptr, kParameterInfoUnchanged);
+        DISTRHO_SAFE_ASSERT_RETURN(fData != nullptr, kParameterInfoUnchanged);
+
+        uint32_t result = kParameterInfoUnchanged;
+
+        for (uint32_t i=0, count=fData->parameterCount; i < count; ++i)
+        {
+            Parameter& live(fData->parameters[i]);
+
+            Parameter fresh;
+            fPlugin->initParameter(i, fresh);
+
+            if (fresh.symbol != live.symbol ||
+                fresh.designation != live.designation ||
+                fresh.groupId != live.groupId ||
+                (fresh.hints & ~kParameterIsHidden) != (live.hints & ~kParameterIsHidden) ||
+                ! d_isEqual(fresh.ranges.min, live.ranges.min) ||
+                ! d_isEqual(fresh.ranges.max, live.ranges.max) ||
+                ! d_isEqual(fresh.ranges.def, live.ranges.def) ||
+                fresh.enumValues.count != live.enumValues.count ||
+                fresh.enumValues.restrictedMode != live.enumValues.restrictedMode)
+            {
+                d_stderr2("DPF warning: initParameter(%u) changed a structural field and was refused. "
+                          "Only name, shortName, unit, description and kParameterIsHidden may change "
+                          "after construction; symbol, designation, group, ranges, enumeration values "
+                          "and all other hints are fixed for the lifetime of the instance.", i);
+                result |= kParameterInfoRefused;
+                continue;
+            }
+
+            const bool hidden = (fresh.hints & kParameterIsHidden) != 0x0;
+
+            if (live.name == fresh.name &&
+                live.shortName == fresh.shortName &&
+                live.unit == fresh.unit &&
+                live.description == fresh.description &&
+                fData->parameterHidden[i].load(std::memory_order_relaxed) == hidden)
+                continue;
+
+            live.name        = fresh.name;
+            live.shortName   = fresh.shortName;
+            live.unit        = fresh.unit;
+            live.description = fresh.description;
+            fData->parameterHidden[i].store(hidden, std::memory_order_relaxed);
+
+            result |= kParameterInfoChanged;
+        }
+
+        return result;
+    }
+#endif
 
     /*
     bool getParameterIndexForSymbol(const char* const symbol, uint32_t& index)

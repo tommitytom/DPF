@@ -138,6 +138,18 @@ bool Plugin::writeMidiEvent(const MidiEvent& midiEvent) noexcept
 }
 #endif
 
+#if DISTRHO_PLUGIN_WANT_DYNAMIC_PARAMETERS
+bool Plugin::canUpdateParameterInfo() const noexcept
+{
+    return pData->parameterInfoChangedCallbackFunc != nullptr;
+}
+
+bool Plugin::requestParameterInfoUpdate() noexcept
+{
+    return pData->parameterInfoChangedCallback();
+}
+#endif
+
 #if DISTRHO_PLUGIN_WANT_PARAMETER_VALUE_CHANGE_REQUEST
 bool Plugin::canRequestParameterValueChanges() const noexcept
 {

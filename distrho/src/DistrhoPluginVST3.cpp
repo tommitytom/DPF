@@ -1760,7 +1760,7 @@ public:
         else if (hints & kParameterIsAutomatable)
             flags |= V3_PARAM_CAN_AUTOMATE;
 
-        if (hints & kParameterIsHidden)
+        if (fPlugin.isParameterHidden(index))
             flags |= V3_PARAM_IS_HIDDEN;
 
         // set up step_count

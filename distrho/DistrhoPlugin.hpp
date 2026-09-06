@@ -144,6 +144,40 @@ public:
     bool writeMidiEvent(const MidiEvent& midiEvent) noexcept;
 #endif
 
+#if DISTRHO_PLUGIN_WANT_DYNAMIC_PARAMETERS
+   /**
+      Check if dynamic parameter info updates will work with the current plugin format and host.@n
+      Only CLAP and VST3 implement them; every other format returns false and keeps the parameter
+      info declared at construction.
+      @note This function is only available if DISTRHO_PLUGIN_WANT_DYNAMIC_PARAMETERS is enabled.
+      @see requestParameterInfoUpdate()
+    */
+    bool canUpdateParameterInfo() const noexcept;
+
+   /**
+      Ask the host to re-read the parameter info, after something changed what the parameters mean.@n
+      DPF re-runs initParameter() for every index and applies the descriptor fields that a live plugin
+      is allowed to change: name, shortName, unit, description, and kParameterIsHidden.
+
+      Everything else is frozen for the lifetime of the instance and a change to it is refused with a
+      warning: the parameter count, order, symbols, designations, port groups, ranges, enumeration
+      values, and all other hints. Neither CLAP nor VST3 can update those on an active plugin (CLAP
+      needs CLAP_PARAM_RESCAN_ALL, which requires deactivation; VST3 needs a component reload), and
+      DPF keys its own state save/restore by parameter symbol, so a moving symbol would break
+      previously saved host projects.
+
+      The intended use is a plugin whose parameters are a fixed pool of slots that get re-labelled,
+      for example when a different instrument or preset takes them over. Declare the whole pool up
+      front, hide the slots that are unused, and re-declare on change.
+
+      Call this from the main thread. CLAP will defer to the main thread on its own where the host
+      offers a thread check, but VST3 has no equivalent and notifies the host directly.
+      @note This function is only available if DISTRHO_PLUGIN_WANT_DYNAMIC_PARAMETERS is enabled.
+      @see canUpdateParameterInfo()
+    */
+    bool requestParameterInfoUpdate() noexcept;
+#endif
+
 #if DISTRHO_PLUGIN_WANT_PARAMETER_VALUE_CHANGE_REQUEST
    /**
       Check if parameter value change requests will work with the current plugin host.
