@@ -44,6 +44,14 @@
 #define DPF_VST3_MAX_SAMPLE_RATE 384000
 #define DPF_VST3_MAX_LATENCY     DPF_VST3_MAX_SAMPLE_RATE * 10
 
+#if DISTRHO_PLUGIN_WANT_DYNAMIC_PARAMETERS && DPF_VST3_USES_SEPARATE_CONTROLLER
+// With a separate controller the host instantiates a SECOND plugin instance to answer the edit
+// controller's parameter queries. That instance never sees whatever made the first one re-label its
+// parameters, so it would keep reporting the names from construction. Fail loudly instead of shipping
+// a half-working feature: enable DISTRHO_PLUGIN_WANT_DIRECT_ACCESS to get the single-instance layout.
+# error DISTRHO_PLUGIN_WANT_DYNAMIC_PARAMETERS requires DISTRHO_PLUGIN_WANT_DIRECT_ACCESS on VST3
+#endif
+
 #if DISTRHO_PLUGIN_HAS_UI
 # include "../extra/RingBuffer.hpp"
 #endif
@@ -583,7 +591,13 @@ class PluginVst3
 
 public:
     PluginVst3(v3_host_application** const host, const bool isComponent)
-        : fPlugin(this, writeMidiCallback, requestParameterValueChangeCallback, nullptr),
+        : fPlugin(this, writeMidiCallback, requestParameterValueChangeCallback, nullptr,
+                 #if DISTRHO_PLUGIN_WANT_DYNAMIC_PARAMETERS
+                  parameterInfoChangedCallback
+                 #else
+                  nullptr
+                 #endif
+                  ),
           fComponentHandler(nullptr),
         #if DISTRHO_PLUGIN_HAS_UI
          #if DPF_VST3_USES_SEPARATE_CONTROLLER
@@ -606,6 +620,9 @@ public:
        #endif
        #if DISTRHO_PLUGIN_WANT_LATENCY
         , fLastKnownLatency(fPlugin.getLatency())
+       #endif
+       #if DISTRHO_PLUGIN_WANT_DYNAMIC_PARAMETERS
+        , fParameterInfoUpdateRequested(false)
        #endif
        #if DISTRHO_PLUGIN_WANT_MIDI_OUTPUT
         , fHostEventOutputHandle(nullptr)
@@ -933,6 +950,11 @@ public:
         else
             fPlugin.deactivateIfNeeded();
 
+       #if DISTRHO_PLUGIN_WANT_DYNAMIC_PARAMETERS
+        // activate() is a common place for a plugin to work out what its parameters currently mean
+        flushParameterInfoUpdateIfNeeded();
+       #endif
+
         return V3_OK;
     }
 
@@ -1148,6 +1170,11 @@ public:
 
         if (fComponentHandler != nullptr && componentValuesChanged)
             v3_cpp_obj(fComponentHandler)->restart_component(fComponentHandler, V3_RESTART_PARAM_VALUES_CHANGED);
+
+       #if DISTRHO_PLUGIN_WANT_DYNAMIC_PARAMETERS
+        // a restored project can change what the parameters mean, not just their values
+        flushParameterInfoUpdateIfNeeded();
+       #endif
 
        #if DISTRHO_PLUGIN_HAS_UI
         if (connectedToUI)
@@ -1663,6 +1690,39 @@ public:
     }
 
     // ----------------------------------------------------------------------------------------------------------------
+    // dynamic parameter info
+
+#if DISTRHO_PLUGIN_WANT_DYNAMIC_PARAMETERS
+    // The plugin re-labelled its parameters. VST3 offers no host-side thread check, so this follows
+    // the documented contract that requestParameterInfoUpdate() is called from the main thread and
+    // notifies inline. Before a component handler is attached there is nobody to notify, so the
+    // request is latched and flushed by the next main-thread entry point instead.
+    bool requestParameterInfoUpdate()
+    {
+        fParameterInfoUpdateRequested = true;
+
+        if (fComponentHandler == nullptr)
+            return false;
+
+        flushParameterInfoUpdateIfNeeded();
+        return true;
+    }
+
+    void flushParameterInfoUpdateIfNeeded()
+    {
+        if (! fParameterInfoUpdateRequested.exchange(false))
+            return;
+
+        // PARAM_TITLES_CHANGED is what makes a host re-read get_parameter_info, which already pulls
+        // the title, short title, units and flags live from the plugin. Nothing else has to move:
+        // VST3 parameters are normalised, so the ranges reinitParameters() freezes were never visible
+        // to the host in the first place.
+        if ((fPlugin.reinitParameters() & PluginExporter::kParameterInfoChanged) != 0 && fComponentHandler != nullptr)
+            v3_cpp_obj(fComponentHandler)->restart_component(fComponentHandler, V3_RESTART_PARAM_TITLES_CHANGED);
+    }
+#endif
+
+    // ----------------------------------------------------------------------------------------------------------------
     // v3_edit_controller interface calls
 
     int32_t getParameterCount() const noexcept
@@ -2125,6 +2185,12 @@ public:
     v3_result setComponentHandler(v3_component_handler** const handler) noexcept
     {
         fComponentHandler = handler;
+
+       #if DISTRHO_PLUGIN_WANT_DYNAMIC_PARAMETERS
+        // a request made before the host attached its handler had nobody to notify; do it now
+        flushParameterInfoUpdateIfNeeded();
+       #endif
+
         return V3_OK;
     }
 
@@ -2479,6 +2545,9 @@ private:
    #endif
    #if DISTRHO_PLUGIN_WANT_LATENCY
     uint32_t fLastKnownLatency;
+   #endif
+   #if DISTRHO_PLUGIN_WANT_DYNAMIC_PARAMETERS
+    std::atomic<bool> fParameterInfoUpdateRequested;
    #endif
   #if DISTRHO_PLUGIN_WANT_MIDI_INPUT
     MidiEvent fMidiEvents[kMaxMidiEvents];
@@ -3049,6 +3118,13 @@ private:
 
     // ----------------------------------------------------------------------------------------------------------------
     // DPF callbacks
+
+   #if DISTRHO_PLUGIN_WANT_DYNAMIC_PARAMETERS
+    static bool parameterInfoChangedCallback(void* const ptr)
+    {
+        return static_cast<PluginVst3*>(ptr)->requestParameterInfoUpdate();
+    }
+   #endif
 
    #if DISTRHO_PLUGIN_WANT_PARAMETER_VALUE_CHANGE_REQUEST
     bool requestParameterValueChange(const uint32_t index, float)
